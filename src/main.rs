@@ -3,11 +3,18 @@
 
 use crossbeam::channel::{unbounded, Receiver, Sender};
 use lazy_static::lazy_static;
-use serde::Serialize;
 use serde_json::from_reader;
 use std::{
-    collections::HashSet, env, ffi::OsStr, fs::File, io::Result as IoResult,
-    os::windows::ffi::OsStrExt, ptr, sync::Mutex, thread, time::Duration,
+    collections::HashSet,
+    env,
+    ffi::OsStr,
+    fs::File,
+    io::Result as IoResult,
+    os::windows::ffi::OsStrExt,
+    ptr,
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
 };
 use tiny_http::{Server, StatusCode};
 use winapi::{
@@ -22,9 +29,9 @@ mod handlers {
     pub mod dds_image;
     pub mod image;
     pub mod list_directory;
+    pub mod port_forward;
     pub mod process_running;
     pub mod run;
-    pub mod shutdown;
     pub mod stop_process;
 }
 
@@ -32,16 +39,11 @@ use constants::{Config, CONFIG_NAME, DEFAULT_PORT, MUTEX_NAME};
 use handlers::{
     dds_image::handle_dds_image_request, image::handle_image_request,
     list_directory::handle_list_directory, process_running::handle_process_running_request,
-    run::handle_run_request, shutdown::handle_shutdown_request,
-    stop_process::handle_stop_process_request,
+    run::handle_run_request, stop_process::handle_stop_process_request,
 };
 use processes::{is_darktide_running, is_process_running};
 use utilities::empty_response_with_status;
-
-#[derive(Serialize)]
-struct ProcessRunningResponse {
-    process_is_running: bool,
-}
+use crate::handlers::port_forward::{forward_port, remove_portforward};
 
 lazy_static! {
     static ref CREATED_PIDS: Mutex<HashSet<u32>> = Mutex::new(HashSet::new());
@@ -70,8 +72,9 @@ fn main() -> IoResult<()> {
     };
 
     let port = config.port.unwrap_or(DEFAULT_PORT);
+    let enable_portproxy = config.enable_portproxy.unwrap_or(false);
 
-    let server = match Server::http(format!("0.0.0.0:{}", port)) {
+    let server = match Server::http(format!("127.0.0.1:{}", port)) {
         Ok(server) => server,
         Err(err) => {
             eprintln!("Failed to create server: {}", err);
@@ -87,29 +90,49 @@ fn main() -> IoResult<()> {
         Receiver<tiny_http::Request>,
     ) = unbounded();
 
-    thread::spawn(|| loop {
+    let forwarded_address = if enable_portproxy {
+        match forward_port(port) {
+            Some(address) => {
+                println!("Port forwarding enabled: {}:80 -> 127.0.0.1:{}", address, port);
+                Some(Arc::new(address))
+            }
+            None => {
+                eprintln!("Failed to enable port forwarding for port {}", port);
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let forwarded_address_for_monitor = forwarded_address.clone();
+    let forwarded_address_for_shutdown = forwarded_address.clone();
+
+    thread::spawn(move || loop {
         if !is_darktide_running() {
             println!("Darktide.exe is not running. Shutting down.");
+            if let Some(address) = &forwarded_address_for_monitor {
+                remove_portforward(address.as_ref());
+            }
             std::process::exit(1);
         }
-        thread::sleep(Duration::from_secs(1));
+        thread::sleep(Duration::from_secs(5));
     });
 
     // Thread to handle /process_running requests
     thread::spawn(move || {
         for request in process_running_receiver.iter() {
             let response = handle_process_running_request(&request, is_process_running);
-            let _ = request
-                .respond(response.unwrap_or_else(|_| empty_response_with_status(StatusCode(400))));
+            let _ = request.respond(response);
         }
     });
 
     // Main thread for other requests
+
     thread::spawn(move || {
         for mut request in server.incoming_requests() {
             let url = request.url().to_string();
             let method = request.method().to_string();
-
             if method == "GET" {
                 if url.starts_with("/dds_image") {
                     let response = handle_dds_image_request(&request)
@@ -138,7 +161,10 @@ fn main() -> IoResult<()> {
                 }
 
                 if url == "/shutdown" {
-                    handle_shutdown_request();
+                    if let Some(address) = &forwarded_address_for_shutdown {
+                        remove_portforward(address.as_ref());
+                    }
+                    std::process::exit(0);
                 }
 
                 if url.starts_with("/stop_process") {

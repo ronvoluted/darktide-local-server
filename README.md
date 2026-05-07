@@ -28,8 +28,7 @@ For example, to return the local image `C:\ForTheEmperor!.jpg`:
 In Lua we have access to `os.execute` and `io.popen` but both of them are blocking operations. There is a minimum 30ms threadlock even just for a a simple `echo For the Emperor!` each time you fire the call. Delegating command executions to the local server allows you to run these asynchronously.
 
 > **Important**
-> Only whitelisted executables are allowed. [File a request issue](https://github.com/ronvoluted/darktide-local-server/issues/new?assignees=ronvoluted&labels=enhancement&projects=&template=whitelist-request.md&title=Whitelist+request) to have a new filename added. Current whitelist:
-> - ffplay_dt
+> This fork removes the command whitelist. This server accepts local command execution requests from Darktide mods running on the same machine. Only run builds and mods you trust.
 
 #### Usage
 
@@ -55,13 +54,16 @@ If unsuccessful it will only return `success`:
 ```
 
 ### Customising the port
-To use a different port number than `41012`, create a `config.json` file next to `DarktideLocalServer.exe` with a `port` property. For example, to set the number to `1234`:
+To use a different port number than `41012`, create a `config.json` file next to `DarktideLocalServer.exe` with a `port` property. You can also enable a Windows `netsh portproxy` loopback alias for Microsoft Store/Game Pass compatibility with `enable_portproxy`.
 
 ```json
 {
-	"port": 1234
+	"port": 1234,
+	"enable_portproxy": false
 }
 ```
+
+When `enable_portproxy` is `true`, the server also creates a loopback alias like `127.0.0.80:80 -> 127.0.0.1:<port>` at runtime and removes it again on shutdown.
 
 ## Notes
 

@@ -43,22 +43,12 @@ pub fn json_response_with_status<T: Serialize>(
     let json_bytes = serde_json::to_vec(data).unwrap_or_else(|_| vec![]);
     let content_length = json_bytes.len();
     let cursor = Cursor::new(json_bytes);
-    
+
     let mut response = Response::new(status, vec![], cursor, Some(content_length), None);
     let header = Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap();
     response.add_header(header);
     response
 }
-
-// /// Return a response with a boolean value as a string and status code 200 OK
-// pub fn boolean_response_with_status(
-//     status: StatusCode,
-//     boolean: bool,
-// ) -> Response<Cursor<Vec<u8>>> {
-//     let bool_str = boolean.to_string();
-//     let cursor = Cursor::new(bool_str.into_bytes());
-//     Response::new(status, vec![], cursor, None, None)
-// }
 
 /// Return an empty response with the given status code
 pub fn empty_response_with_status(status: StatusCode) -> Response<Cursor<Vec<u8>>> {
